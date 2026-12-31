@@ -1,7 +1,7 @@
 // What a window needs at least: the picture goes from the shared memory into one of two surfaces, and the window server scales it.
 import AppKit
 import IOSurface
-let W = 540, H = 960
+let W = Int(CommandLine.arguments[2])!, H = Int(CommandLine.arguments[3])!
 let fd = open(CommandLine.arguments[1], O_RDONLY)
 let from = mmap(nil, 16 << 20, PROT_READ, MAP_SHARED, fd, 0)!
 let s = (0..<2).map { _ in IOSurface(properties: [.width: W, .height: H, .bytesPerElement: 4, .pixelFormat: 0x42475241])! }
