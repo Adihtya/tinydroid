@@ -19,6 +19,8 @@ n = far = most = 0
 for y in range(40, min(a[1], b[1])):
     for x in range(min(a[0], b[0])):
         e = max(abs(p - q) for p, q in zip(a[2](x, y), b[2](x, y))); n += 1; far += e > 24; most = max(most, e)
+for y in range(20, a[1], a[1] // 12): print(y, *(f(x, y).hex() for x in (a[0] // 8, a[0] // 3, a[0] * 3 // 4) for f in (a[2], b[2])))
 print("dots", n, "different by more than 24:", far, "most", most)
 P
+for k in $K; do sips -Z 400 -s format jpeg -s formatOptions 40 $o/$k.png --out $o/$k.jpg > /dev/null; echo "JPG $k $(base64 < $o/$k.jpg | tr -d "\n" | fold -w 150 | sed "s/^/B64 $k /")"; done
 cat $o/*.feed | grep -v ready; tail -qn 2 $o/*.log; kill $(cat $o/*.pid) 2>/dev/null; exit 0
