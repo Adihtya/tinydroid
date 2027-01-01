@@ -123,7 +123,7 @@ pub fn open(w: i32, h: i32) {
 /// Where the bar begins. When the window fills the monitor there is none, unless the mouse asks for it at the lower edge.
 fn bar_top() -> i32 { let t = s(); t.client.1 - if t.big && !t.up { 0 } else { t.bar } }
 /// The monitor that shows this window: all of it, or without the bar of tasks.
-unsafe fn monitor_of(w: H, all: bool) -> Rect { let mut i = [0i32; 10]; i[0] = 40; if GetMonitorInfoW(MonitorFromWindow(w, 2), i.as_mut_ptr()) == 0 { let mut a = Rect::default(); SystemParametersInfoW(0x30, 0, &mut a, 0); return a; } let k = if all { 1 } else { 5 }; Rect { l: i[k], t: i[k + 1], r: i[k + 2], b: i[k + 3] } }
+pub unsafe fn monitor_of(w: H, all: bool) -> Rect { let mut i = [0i32; 10]; i[0] = 40; if GetMonitorInfoW(MonitorFromWindow(w, 2), i.as_mut_ptr()) == 0 { let mut a = Rect::default(); SystemParametersInfoW(0x30, 0, &mut a, 0); return a; } let k = if all { 1 } else { 5 }; Rect { l: i[k], t: i[k + 1], r: i[k + 2], b: i[k + 3] } }
 /// Give the window the shape of the device, around the middle of `r` and as far as there is room on the monitor.
 unsafe fn shape(r: Rect) {
     let t = s();
@@ -154,6 +154,8 @@ unsafe fn follow() {
     InvalidateRect(t.wnd, std::ptr::null(), 0);
 }
 /// The whole monitor for the picture, or a window again. The device stays as it is.
+/// A window that is exactly as big as the monitor can be taken for a game that wants the monitor for itself: the screen then goes black for a moment whenever Windows shows
+/// something above it (the task view, the start menu, the brightness). So it has one row more, below the edge, where nobody sees it.
 unsafe fn fill(on: bool) {
     let t = s();
     if t.big == on { return; }
@@ -162,7 +164,7 @@ unsafe fn fill(on: bool) {
         (t.big, t.up) = (true, false);
         let m = monitor_of(t.wnd, true);
         SetWindowLongPtrW(t.wnd, -16, 0x8200_0000 | if t.shown { 0x1000_0000 } else { 0 });
-        SetWindowPos(t.wnd, 0, m.l, m.t, m.r - m.l, m.b - m.t, 0x20);
+        SetWindowPos(t.wnd, 0, m.l, m.t, m.r - m.l, m.b - m.t + 1, 0x20);
     } else {
         t.big = false;
         SetWindowLongPtrW(t.wnd, -16, STYLE as isize | 0x1000_0000);
@@ -225,7 +227,8 @@ fn layout() {
     let t = s();
     let mut r = Rect::default();
     unsafe { GetClientRect(t.wnd, &mut r); }
-    t.client = (r.r, r.b);
+    // without the row below the edge (`fill`)
+    t.client = (r.r, if t.big { (r.b - 1).max(0) } else { r.b });
     t.at = inside((t.client.0, t.client.1 - if t.big { 0 } else { t.bar }), t.dev);
 }
 /// Where a device of this size is seen in so much room
@@ -237,8 +240,8 @@ fn inside((cw, ch): (i32, i32), (w, h): (i32, i32)) -> Rect {
     let (l, y) = ((cw - aw) / 2, (ch - ah) / 2);
     Rect { l, t: y, r: l + aw, b: y + ah }
 }
-/// The same for the window of another process, which does not fill the monitor (check.rs presses there)
-pub fn seen(w: H, dev: (i32, i32)) -> Rect { let mut r = Rect::default(); unsafe { GetClientRect(w, &mut r); } inside((r.r, r.b - 44 * dpi() / 96), dev) }
+/// The same for the window of another process (check.rs presses there). One without a title fills the monitor
+pub fn seen(w: H, dev: (i32, i32)) -> Rect { let mut r = Rect::default(); let full = unsafe { GetClientRect(w, &mut r); GetWindowLongPtrW(w, -16) & 0xc0_0000 == 0 }; inside((r.r, r.b - if full { 1 } else { 44 * dpi() / 96 }), dev) }
 /// Does the picture fit as it is? Otherwise it is scaled, and that needs all of it.
 fn fits() -> bool { let t = s(); (t.at.r - t.at.l, t.at.b - t.at.t) == t.dev }
 /// The way from the sheet into the window, for this part of the picture or all of it
@@ -329,6 +332,8 @@ unsafe fn draw_bar(dc: H) {
         SetDIBitsToDevice(dc, l, top, (r - l) as u32, h as u32, 0, 0, 0, h as u32, px.as_ptr(), &about, 0);
     }
 }
+/// Does it fill the monitor?
+pub fn filled() -> bool { s().big }
 /// Full screen, or a window again
 pub fn toggle() { let on = !s().big; unsafe { fill(on); } s().asks.push(Ask::Full(on)); }
 /// What the device runs with now
@@ -425,7 +430,7 @@ unsafe extern "system" fn message(w: H, m: u32, a: usize, b: isize) -> isize {
             let black = CreateSolidBrush(if t.big { 0 } else { DARK });
             // the bar first: the picture leaves it out
             if bar_top() < c.1 { draw_bar(dc); }
-            for r in [Rect { l: 0, t: 0, r: c.0, b: v.t }, Rect { l: 0, t: v.b, r: c.0, b: bar_top() }, Rect { l: 0, t: v.t, r: v.l, b: v.b }, Rect { l: v.r, t: v.t, r: c.0, b: v.b.min(bar_top()) }] { if r.r > r.l && r.b > r.t { FillRect(dc, &r, black); } }
+            for r in [Rect { l: 0, t: 0, r: c.0, b: v.t }, Rect { l: 0, t: v.b, r: c.0, b: bar_top() }, Rect { l: 0, t: v.t, r: v.l, b: v.b }, Rect { l: v.r, t: v.t, r: c.0, b: v.b.min(bar_top()) }, /* another monitor may be below this one */ Rect { l: 0, t: c.1, r: c.0, b: c.1 + 1 }] { if r.r > r.l && r.b > r.t { FillRect(dc, &r, black); } }
             DeleteObject(black);
             // without the picture the device has to draw that part again
             let q = Rect { l: p.rc.l.max(v.l) - v.l, t: p.rc.t.max(v.t) - v.t, r: p.rc.r.min(v.r) - v.l, b: p.rc.b.min(v.b) - v.t };

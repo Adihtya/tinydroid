@@ -429,9 +429,10 @@ fn turns(r: &mut Report, a: &All) {
         // a few pictures later it is there, and the program has long asked for a processor at full speed (`quick` in mod.rs)
         rest(2000);
         let keen = unsafe { let h = OpenThread(0x800, 0, GetWindowThreadProcessId(t.w, &mut 0)); let p = GetThreadPriority(h); CloseHandle(h); p };
-        let (mut c, at, mut bad) = (Rect::default(), super::window::seen(t.w, dev), vec![]);
+        let mut c = Rect::default();
         unsafe { GetClientRect(t.w, &mut c); }
-        for (x, y) in [(50, 50), (4, 10), (96, 90)] {
+        // what is wrong with clicks at these places, in percent of the picture
+        let clicks = |t: &mut Tour, l: &[(i32, i32)]| { let (at, mut bad) = (super::window::seen(t.w, dev), vec![]); for &(x, y) in l {
             t.a.shell("logcat -c");
             let p = ((at.t + (at.b - at.t) * y / 100) << 16 | (at.l + (at.r - at.l) * x / 100) & 0xffff) as isize;
             unsafe { PostMessageW(t.w, 0x201, 1, p); PostMessageW(t.w, 0x202, 0, p); }
@@ -439,10 +440,24 @@ fn turns(r: &mut Report, a: &All) {
             let got = loop { let g = told(&mut t.a, "touch "); if g.is_some() || Instant::now() > e || !rest(100) { break g; } };
             let want = (dev.0 * x / 100, dev.1 * y / 100);
             if !got.is_some_and(|g| (g.0 - want.0).abs() < 4 && (g.1 - want.1).abs() < 4) { bad.push(format!("a click at {},{} {}", want.0, want.1, got.map_or("was not felt".into(), |g| format!("was felt at {},{}", g.0, g.1)))); }
-        }
+        } bad };
+        let bad = clicks(&mut t, &[(50, 50), (4, 10), (96, 90)]);
         r.is(c.r > c.b && bad.is_empty(), &format!("{what}: {}x{}, its window {}x{}, {}", dev.0, dev.1, c.r, c.b, if bad.is_empty() { "clicks arrive where they should".into() } else { bad.join(", ") }));
         r.is(keen == 1, &format!("while that game moves, the processor is asked to run at full speed{}", if keen == 1 { String::new() } else { format!(": no (priority {keen})") }));
         r.note(if read(&log).contains("goes straight into the window") { "its frames go straight from OpenGL into the window" } else { "on this computer its frames do not go straight into the window" });
+        // the whole monitor, and back. Neither window may be as big as the monitor: some drivers make the screen black for a moment then (`fill` in window.rs)
+        let place = |w: H| { let mut r = Rect::default(); unsafe { GetWindowRect(w, &mut r); } (r.l, r.t, r.r - r.l, r.b - r.t) };
+        let w = t.w;
+        let (before, m) = (place(w), unsafe { super::window::monitor_of(w, true) });
+        let all = (m.l, m.t, m.r - m.l, m.b - m.t);
+        let full = |on: bool| { unsafe { PostMessageW(w, 0x100, 0x7a, 1); PostMessageW(w, 0x101, 0x7a, 0xc000_0001); } let e = Instant::now() + Duration::from_secs(5); while (place(w).2 == all.2) != on && Instant::now() < e && rest(50) {} rest(1000); };
+        full(true);
+        let now = place(w);
+        let card = match far("user32.dll", c"FindWindowExW") { 0 => 0, p => unsafe { let f: unsafe extern "system" fn(H, H, *const u16, *const u16) -> H = std::mem::transmute(p); f(w, 0, wide("Tinydroid OpenGL").as_ptr(), std::ptr::null()) } };
+        let bad = clicks(&mut t, &[(50, 50), (4, 10)]);
+        r.is(now == (all.0, all.1, all.2, all.3 + 1) && (card == 0 || place(card) != all) && bad.is_empty(), &format!("full screen: the window {now:?}, the frames {}, the monitor {all:?}, {}", if card == 0 { "without one of their own".into() } else { format!("{:?}", place(card)) }, if bad.is_empty() { "clicks arrive where they should".into() } else { bad.join(", ") }));
+        full(false);
+        r.is(place(w) == before, &format!("after full screen the window is where it was: {:?} and {before:?}", place(w)));
         unsafe { PostMessageW(t.w, 0x10, 0, 0); WaitForSingleObject(t.old, 10_000); }
         Some(())
     };
